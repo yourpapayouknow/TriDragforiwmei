@@ -52,7 +52,8 @@ The binary is produced at `target\release\tridragforiwmei.exe` and runs directly
 
 ### Option 2: Download a Pre-built Release
 
-Head to the Releases page and download the latest `tridragforiwmei.exe` to run directly.
+Download the Windows installer from Releases to select a language and target directory, or run the portable `tridragforiwmei.exe` directly.
+Uninstalling removes the TriDrag startup entry, settings, and log for the current user.
 
 ### Disable the System Gestures
 
@@ -63,10 +64,10 @@ In Settings → Bluetooth & devices → Touchpad → Three-finger gestures, set 
 | Menu item | Description |
 |---|---|
 | Enabled | Checked while three-finger dragging is active; uncheck to suspend it |
-| Start at boot | Registers the logon task; the first toggle raises one UAC prompt |
+| Start at sign-in | Starts on the regular Windows desktop for the current user, without administrator rights |
 | Open config folder | Opens the config directory in File Explorer |
 | Language | Switches between Simplified Chinese and English |
-| Quit | Saves the configuration and exits |
+| Quit | Closes TriDrag |
 
 ---
 
@@ -79,9 +80,9 @@ In Settings → Bluetooth & devices → Touchpad → Three-finger gestures, set 
 - Dead Zone Rejection: An optional per-frame distance cap discards touchpad noise spikes.
 - Cursor Averaging: Average cursor movement across frames to smooth out touchpad jitter.
 - Bilingual Interface: Simplified Chinese and English built in, following the system UI language on first run and switchable from the tray menu.
-- Launch at Sign-in: Registers a logon task that starts the program with highest privileges and no UAC prompt.
+- Launch at Sign-in: Uses a per-user Windows startup entry without administrator rights.
 - High DPI Aware: Declares Per-Monitor V2 so the tray menu renders sharply at the display scale in use.
-- Single Instance: A named mutex ensures only one instance drives the touchpad at a time.
+- Single Instance: Only one instance runs in each Windows session.
 - JSON Configuration: A dependency-free config file, editable by hand or via the tray menu shortcut.
 
 ---
@@ -113,7 +114,7 @@ The program creates a hidden top-level window to receive raw input, and that win
 
 ![Tray icon](assets/screenshot-tray.png)
 
-*The resident tray icon; the context menu toggles Enabled, Start at boot, Language and Quit*
+*The resident tray icon; the context menu toggles Enabled, Start at sign-in, Language and Quit*
 
 ![Resident memory in Task Manager](assets/screenshot-task-manager.png)
 
@@ -141,7 +142,6 @@ The config file lives at `%APPDATA%\TriDragForIwmei\config.json` and is created 
   "max_finger_move_distance": 0.0,
   "start_threshold": 100.0,
   "stop_threshold": 10.0,
-  "run_elevated": false,
   "start_at_boot": false,
   "lang": "zh",
   "device_configs": {}
@@ -179,8 +179,8 @@ Functional checks:
 # Inspect raw input and drag state in the log
 Get-Content "$env:APPDATA\TriDragForIwmei\tridragforiwmei.log" -Tail 30
 
-# Confirm the logon task is registered
-schtasks /Query /TN '\TriDragForIwmei\TriDragForIwmeiStartup' /XML
+# Check the current user startup entry
+reg query "HKCUSoftwareMicrosoftWindowsCurrentVersionRun" /v TriDragForIwmei
 
 # Confirm the touchpad is exposed as a Precision Touchpad
 Get-PnpDevice -Class HIDClass | Where-Object { $_.FriendlyName -match 'Touch' }

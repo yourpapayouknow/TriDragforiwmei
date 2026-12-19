@@ -1,7 +1,6 @@
 // 编译为 GUI 程序以免 Windows 分配控制台窗口，调试构建保留控制台便于查看输出
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::env;
 use std::path::PathBuf;
 use std::ptr;
 
@@ -27,9 +26,19 @@ use tray::Tray;
 
 // 托盘图标的回调消息号
 const WM_APP_TRAY: u32 = WM_APP + 1;
+const TRAY_RETRY_TIMER: usize = 2;
 
-// 程序入口：先分派提权辅助模式，否则启动托盘
+// 程序入口：普通用户交互会话中的托盘进程
 fn main() -> Result<()> {
+    // Update the saved login preference during installation without starting input handling.
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new("--sync-startup")])
+    {
+        let path = config::cfgpath()?;
+        return scheduler::setstp(path.is_file() && Config::load(&path)?.start_at_boot);
+    }
+    let _single = utils::snglinst()?;
     // 日志最先初始化，后续任一步骤失败才有据可查
     utils::initlog()?;
     // Published builds already declare this in their PE manifest.
@@ -43,11 +52,7 @@ fn main() -> Result<()> {
         }
     }
 
-    let result = if let Some(mode) = hlprmode() {
-        runhlpr(mode)
-    } else {
-        runapp()
-    };
+    let result = runapp();
 
     if let Err(e) = &result {
         log::error!("Fatal: {e:#}");
@@ -57,7 +62,6 @@ fn main() -> Result<()> {
 
 // 建立单实例、窗口、托盘并进入消息循环
 fn runapp() -> Result<()> {
-    let _single = utils::snglinst()?;
     info!("Starting tridragforiwmei");
 
     let cfgpath = config::cfgpath()?;
@@ -68,22 +72,25 @@ fn runapp() -> Result<()> {
     }
 
     let hwnd = mkmsgwnd()?;
-    TchpdEng::register(hwnd)?;
-    let tray = Tray::new(hwnd, WM_APP_TRAY, config.lang)?;
+    let tray = Tray::new(hwnd, WM_APP_TRAY)?;
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 
     let mut app = ApSt {
         tray,
         config,
         cfgpath,
         touchpad: TchpdEng::new(),
+        taskbar_created,
     };
 
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr::addr_of_mut!(app) as isize);
+        TchpdEng::register(hwnd)?;
+        refresh_tray(hwnd, &app);
         runmsgloop();
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     }
 
-    app.config.save(&app.cfgpath)?;
     Ok(())
 }
 
@@ -93,6 +100,7 @@ struct ApSt {
     config: Config,
     cfgpath: PathBuf,
     touchpad: TchpdEng,
+    taskbar_created: u32,
 }
 
 // 注册窗口类并创建隐藏的顶层窗口
@@ -135,7 +143,7 @@ fn mkmsgwnd() -> Result<HWND> {
 // 抽送线程消息队列直至收到 WM_QUIT
 unsafe fn runmsgloop() {
     let mut msg = MSG::default();
-    while GetMessageW(&mut msg, None, 0, 0).into() {
+    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -143,6 +151,16 @@ unsafe fn runmsgloop() {
 
 // 将窗口消息分派到各处理函数
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let app = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ApSt;
+    if app.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    if (msg != 0 && msg == (*app).taskbar_created)
+        || (msg == WM_TIMER && wparam.0 == TRAY_RETRY_TIMER)
+    {
+        refresh_tray(hwnd, &*app);
+        return LRESULT(0);
+    }
     match msg {
         WM_INPUT => hndlinp(hwnd, lparam),
         WM_INPUT_DEVICE_CHANGE => hndldevchg(hwnd, lparam),
@@ -150,6 +168,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_TIMER => hndltmr(hwnd, wparam),
         WM_DESTROY => hndldstr(hwnd),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+// Restore the icon after Explorer starts or restarts, without restarting input capture.
+unsafe fn refresh_tray(hwnd: HWND, app: &ApSt) {
+    if app.tray.register(app.config.lang).is_ok() {
+        let _ = KillTimer(Some(hwnd), TRAY_RETRY_TIMER);
+    } else {
+        let _ = SetTimer(Some(hwnd), TRAY_RETRY_TIMER, 5000, None);
     }
 }
 
@@ -203,10 +230,8 @@ unsafe fn hndltmr(hwnd: HWND, wparam: WPARAM) -> LRESULT {
     DefWindowProcW(hwnd, WM_TIMER, wparam, LPARAM(0))
 }
 
-// 保存配置并退出消息循环
-unsafe fn hndldstr(hwnd: HWND) -> LRESULT {
-    let app = getapst(hwnd);
-    let _ = app.config.save(&app.cfgpath);
+// 退出消息循环。托盘菜单已保存每项设置，退出不写回可能过时的快照。
+unsafe fn hndldstr(_hwnd: HWND) -> LRESULT {
     PostQuitMessage(0);
     LRESULT(0)
 }
@@ -215,31 +240,4 @@ unsafe fn hndldstr(hwnd: HWND) -> LRESULT {
 unsafe fn getapst(hwnd: HWND) -> &'static mut ApSt {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     &mut *(ptr as *mut ApSt)
-}
-
-// 由本程序的提权副本执行的辅助模式
-#[derive(Clone, Copy)]
-enum Hlpr {
-    EnbStartup,
-    DsbStartup,
-}
-
-// 从命令行识别辅助模式调用
-fn hlprmode() -> Option<Hlpr> {
-    env::args().skip(1).find_map(|arg| match arg.as_str() {
-        "--task-enable" => Some(Hlpr::EnbStartup),
-        "--task-disable" => Some(Hlpr::DsbStartup),
-        _ => None,
-    })
-}
-
-// 应用所请求的登录任务状态后退出
-fn runhlpr(mode: Hlpr) -> Result<()> {
-    let enabled = matches!(mode, Hlpr::EnbStartup);
-    let result = scheduler::setstp(enabled);
-    match &result {
-        Ok(()) => info!("Helper set startup task enabled={enabled}"),
-        Err(e) => log::error!("Helper failed to set startup task: {e}"),
-    }
-    result
 }

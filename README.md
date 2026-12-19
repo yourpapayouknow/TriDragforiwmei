@@ -52,7 +52,8 @@ cargo build --release
 
 ### 方式二：下载预编译版本
 
-前往发布页面下载最新的 `tridragforiwmei.exe`，直接运行。
+前往发布页面下载 Windows 安装器，选择语言和安装目录。也可直接运行便携版 `tridragforiwmei.exe`。
+卸载会清理当前用户的 TriDrag 启动项、配置和日志。
 
 ### 关闭系统手势
 
@@ -63,10 +64,10 @@ cargo build --release
 | 菜单项 | 说明 |
 |---|---|
 | 启用 | 勾选时三指拖拽生效，取消后可临时停用 |
-| 开机自启 | 注册登录任务，首次切换会弹出一次 UAC 提示 |
+| 登录后启动 | 当前用户登录后在普通桌面运行，无需管理员权限 |
 | 打开配置文件夹 | 在资源管理器中打开配置文件所在目录 |
 | 语言 | 在简体中文与 English 之间切换 |
-| 退出 | 保存配置并结束程序 |
+| 退出 | 结束程序 |
 
 ---
 
@@ -79,9 +80,9 @@ cargo build --release
 - 无效区过滤：可设置单帧最大位移，超过即判定为触摸板噪声并丢弃。
 - 移动平均：支持多帧平均，减轻触摸板抖动带来的光标跳动。
 - 双语界面：内置简体中文与英文，首次运行跟随系统界面语言，托盘菜单可即时切换。
-- 开机自启：通过任务计划程序注册登录任务，以最高权限静默启动，不弹 UAC 提示。
+- 登录后启动：使用 Windows 当前用户启动项，每个交互会话独立。
 - 高 DPI 适配：声明 Per-Monitor V2，托盘菜单按所在显示器的缩放比例清晰渲染。
-- 单实例运行：具名互斥体保证同一时间只有一个实例占用触摸板。
+- 单实例运行：同一 Windows 会话只运行一个实例。
 - JSON 配置：零依赖配置文件，可直接编辑，也可从托盘菜单打开所在目录。
 
 ---
@@ -113,7 +114,7 @@ graph TD
 
 ![托盘样貌](assets/screenshot-tray.png)
 
-*托盘常驻形态，右键菜单可切换启用、开机自启、语言与退出*
+*托盘常驻形态，右键菜单可切换启用、登录后启动、语言与退出*
 
 ![任务管理器内存占用](assets/screenshot-task-manager.png)
 
@@ -141,7 +142,6 @@ graph TD
   "max_finger_move_distance": 0.0,
   "start_threshold": 100.0,
   "stop_threshold": 10.0,
-  "run_elevated": false,
   "start_at_boot": false,
   "lang": "zh",
   "device_configs": {}
@@ -179,8 +179,8 @@ cargo build --release
 # 查看日志中的原始输入与拖拽状态
 Get-Content "$env:APPDATA\TriDragForIwmei\tridragforiwmei.log" -Tail 30
 
-# 确认开机自启任务已注册
-schtasks /Query /TN '\TriDragForIwmei\TriDragForIwmeiStartup' /XML
+# 确认当前用户的登录启动项
+reg query "HKCUSoftwareMicrosoftWindowsCurrentVersionRun" /v TriDragForIwmei
 
 # 确认触摸板被识别为精密触摸板
 Get-PnpDevice -Class HIDClass | Where-Object { $_.FriendlyName -match 'Touch' }

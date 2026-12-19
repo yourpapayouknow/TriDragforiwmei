@@ -25,7 +25,6 @@ pub struct Config {
     pub max_finger_move_distance: f32,
     pub start_threshold: f32,
     pub stop_threshold: f32,
-    pub run_elevated: bool,
     pub start_at_boot: bool,
     // 界面语言，旧文件中缺省时跟随系统
     #[serde(default)]
@@ -63,7 +62,6 @@ impl Default for Config {
             max_finger_move_distance: 0.0,
             start_threshold: 100.0,
             stop_threshold: 10.0,
-            run_elevated: false,
             start_at_boot: false,
             lang: Lang::default(),
             device_configs: HashMap::new(),

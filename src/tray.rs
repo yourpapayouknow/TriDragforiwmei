@@ -23,12 +23,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::config::Config;
 use crate::lang::{Lang, TxtKey};
 use crate::scheduler;
-use crate::utils;
 
 // 持有通知区图标及其右键菜单
 pub struct Tray {
     hwnd: HWND,
     icon: HICON,
+    msgid: u32,
 }
 
 // 右键菜单返回的命令标识
@@ -41,27 +41,32 @@ const ID_LANG_EN: u32 = 6;
 
 impl Tray {
     // 添加通知图标并注册其回调消息
-    pub fn new(hwnd: HWND, msgid: u32, lang: Lang) -> Result<Self> {
-        let icon = ldpicon()?;
+    pub fn new(hwnd: HWND, msgid: u32) -> Result<Self> {
+        Ok(Self {
+            hwnd,
+            icon: ldpicon()?,
+            msgid,
+        })
+    }
+
+    // Explorer may not be ready when Windows starts this application at sign-in.
+    pub fn register(&self, lang: Lang) -> Result<()> {
         let mut nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: hwnd,
+            hWnd: self.hwnd,
             uID: 1,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
-            uCallbackMessage: msgid,
-            hIcon: icon,
+            uCallbackMessage: self.msgid,
+            hIcon: self.icon,
             szTip: [0; 128],
             ..Default::default()
         };
         cpytip(&mut nid.szTip, lang.txt(TxtKey::Tooltip));
 
         unsafe {
-            if let Err(error) = Shell_NotifyIconW(NIM_ADD, &nid).ok() {
-                let _ = DestroyIcon(icon);
-                return Err(error.into());
-            }
+            Shell_NotifyIconW(NIM_ADD, &nid).ok()?;
         }
-        Ok(Self { hwnd, icon })
+        Ok(())
     }
 
     // 收到图标抬起消息时弹出右键菜单
@@ -202,20 +207,11 @@ impl Tray {
         }
     }
 
-    // 切换登录任务，进程未提权时先提权
+    // 切换当前用户的登录启动项
     // 仅在任务改动真正成功后写入配置
     fn toogleboot(config: &mut Config, cfgpath: &Path) {
         let target = !config.start_at_boot;
-        let result = if utils::isadmin() {
-            scheduler::setstp(target)
-        } else {
-            let flag = if target {
-                "--task-enable"
-            } else {
-                "--task-disable"
-            };
-            utils::runelev(flag)
-        };
+        let result = scheduler::setstp(target);
 
         match result {
             Ok(()) => {

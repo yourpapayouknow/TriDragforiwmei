@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+      - "!v*-*"
 
 permissions:
   contents: write
@@ -69,7 +70,7 @@ jobs:
               put(24, 1, b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
           <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
             <assemblyIdentity
-              version="0.1.0.0"
+              version="1.0.1.0"
               processorArchitecture="*"
               name="TriDragForIwmei"
               type="win32"

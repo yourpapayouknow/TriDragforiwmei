@@ -38,7 +38,7 @@ impl Lang {
         match (self, key) {
             (Lang::Zh, TxtKey::Tooltip) => "三指拖动",
             (Lang::Zh, TxtKey::Enabled) => "启用",
-            (Lang::Zh, TxtKey::StartBoot) => "开机自启",
+            (Lang::Zh, TxtKey::StartBoot) => "登录后启动",
             (Lang::Zh, TxtKey::OpenCfg) => "打开配置文件夹",
             (Lang::Zh, TxtKey::Quit) => "退出",
             (Lang::Zh, TxtKey::LangLabel) => "语言",
@@ -47,7 +47,7 @@ impl Lang {
 
             (Lang::En, TxtKey::Tooltip) => "Three-Finger Drag",
             (Lang::En, TxtKey::Enabled) => "Enabled",
-            (Lang::En, TxtKey::StartBoot) => "Start at boot",
+            (Lang::En, TxtKey::StartBoot) => "Start at sign-in",
             (Lang::En, TxtKey::OpenCfg) => "Open config folder",
             (Lang::En, TxtKey::Quit) => "Quit",
             (Lang::En, TxtKey::LangLabel) => "Language",

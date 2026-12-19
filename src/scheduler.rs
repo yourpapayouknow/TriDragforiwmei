@@ -1,143 +1,177 @@
-use std::path::Path;
-use std::process::Command;
+use std::os::windows::ffi::OsStrExt;
+use std::{path::Path, slice};
 
-use anyhow::{bail, Context, Result};
-use log::info;
+use anyhow::{Context, Result};
+use windows::core::w;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+    KEY_SET_VALUE, REG_SZ,
+};
 
-// 登录任务在计划程序中的名称与目录
-const TSKNAME: &str = "TriDragForIwmeiStartup";
-const TSKFOLDER: &str = "\\TriDragForIwmei";
-
-// schtasks 使用的完整任务路径
-fn tskpath() -> String {
-    format!("{TSKFOLDER}\\{TSKNAME}")
-}
-
-// 登录任务当前是否已注册
-pub fn isstpenb() -> bool {
-    Command::new("schtasks.exe")
-        .args(["/Query", "/TN", &tskpath()])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-// 使登录任务与 enabled 一致，状态相符时不动作以免波及无关任务
 pub fn setstp(enabled: bool) -> Result<()> {
-    if enabled == isstpenb() {
-        return Ok(());
-    }
-    if enabled {
-        enbstartup()
+    let command = if enabled {
+        Some(startup_command(&std::env::current_exe()?)?)
     } else {
-        dsbstartup()
+        None
+    };
+    let mut key = HKEY::default();
+    unsafe {
+        let opened = RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Run"),
+            None,
+            KEY_SET_VALUE,
+            &mut key,
+        );
+        if !enabled && opened == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        opened
+            .ok()
+            .context("Cannot open the current user's Windows startup key")?;
+        let result = set_value(key, command.as_deref());
+        let _ = RegCloseKey(key);
+        result
     }
 }
 
-// 注册登录后重新拉起本程序的任务
-fn enbstartup() -> Result<()> {
-    let exe = std::env::current_exe().context("获取当前程序路径失败")?;
-    let exestr = exe.to_string_lossy();
-    // 使用 SID 而非用户名，含空格或非 ASCII 的账户名无法通过名称查找
-    let user = crate::utils::curusrsid().context("获取当前用户 SID 失败")?;
+unsafe fn set_value(key: HKEY, command: Option<&[u16]>) -> Result<()> {
+    let value = w!("TriDragForIwmei");
+    let status = match command {
+        Some(command) => {
+            let bytes = slice::from_raw_parts(command.as_ptr().cast::<u8>(), command.len() * 2);
+            RegSetValueExW(key, value, None, REG_SZ, Some(bytes))
+        }
+        None => RegDeleteValueW(key, value),
+    };
+    if status == ERROR_SUCCESS || (command.is_none() && status == ERROR_FILE_NOT_FOUND) {
+        Ok(())
+    } else {
+        status
+            .ok()
+            .context("Cannot update the current user's Windows startup entry")
+    }
+}
 
-    let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo>
-    <Description>Start Three-Finger Drag at logon</Description>
-  </RegistrationInfo>
-  <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-      <UserId>{user}</UserId>
-    </LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <UserId>{user}</UserId>
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>HighestAvailable</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <IdleSettings>
-      <StopOnIdleEnd>false</StopOnIdleEnd>
-      <RestartOnIdle>false</RestartOnIdle>
-    </IdleSettings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>{command}</Command>
-    </Exec>
-  </Actions>
-</Task>"#,
-        user = xmlescp(&user),
-        command = xmlescp(&exestr)
+fn startup_command(path: &Path) -> Result<Vec<u16>> {
+    let command: Vec<u16> = std::iter::once(u16::from(b'"'))
+        .chain(path.as_os_str().encode_wide())
+        .chain([u16::from(b'"'), 0])
+        .collect();
+    anyhow::ensure!(
+        command.len() <= 260,
+        "Windows startup commands are limited to 260 characters"
     );
-
-    // schtasks 要求 UTF-16 文件，磁盘字节需与声明编码一致
-    let temp = std::env::temp_dir().join("tridragforiwmei_task.xml");
-    wrutf16(&temp, &xml).context("写入任务 XML 失败")?;
-
-    let output = Command::new("schtasks.exe")
-        .args([
-            "/Create",
-            "/TN",
-            &tskpath(),
-            "/XML",
-            &temp.to_string_lossy(),
-            "/F",
-        ])
-        .output()
-        .context("执行 schtasks /Create 失败")?;
-
-    std::fs::remove_file(temp).ok();
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("schtasks /Create 失败: {stderr}");
-    }
-
-    info!("Startup task enabled");
-    Ok(())
+    Ok(command)
 }
 
-// 删除登录任务
-fn dsbstartup() -> Result<()> {
-    let output = Command::new("schtasks.exe")
-        .args(["/Delete", "/TN", &tskpath(), "/F"])
-        .output()
-        .context("执行 schtasks /Delete 失败")?;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCreateKeyExW, RegDeleteKeyW, RegGetValueW, KEY_QUERY_VALUE, REG_OPTION_VOLATILE,
+        RRF_RT_REG_SZ,
+    };
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("schtasks /Delete 失败: {stderr}");
+    #[test]
+    fn rejects_oversized_login_command() {
+        assert!(startup_command(Path::new(&"a".repeat(260))).is_err());
     }
 
-    info!("Startup task disabled");
-    Ok(())
-}
+    #[test]
+    fn verifies_quoted_unicode_and_exact_cleanup_in_volatile_registry_key() {
+        let path = r"C:\Program Files\三指拖动\tridragforiwmei.exe";
+        let cmd = startup_command(Path::new(path)).unwrap();
+        assert_eq!(cmd.last(), Some(&0));
+        assert_eq!(
+            String::from_utf16(&cmd[..cmd.len() - 1]).unwrap(),
+            format!("\"{path}\"")
+        );
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name: Vec<u16> = format!(
+            r"Software\TriDragRegistryTest-{}-{unique}",
+            std::process::id()
+        )
+        .encode_utf16()
+        .chain([0])
+        .collect();
 
-// 以 schtasks 可读的 UTF-16LE 带 BOM 格式写出文本
-fn wrutf16(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut bytes = Vec::with_capacity(text.len() * 2 + 2);
-    bytes.extend_from_slice(&[0xFF, 0xFE]);
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
+        struct TestKey(HKEY, Vec<u16>);
+        impl Drop for TestKey {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = RegCloseKey(self.0);
+                    let _ = RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(self.1.as_ptr()));
+                }
+            }
+        }
+        unsafe {
+            // This has no connection to the current account's actual autostart key.
+            let mut key = HKEY::default();
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(name.as_ptr()),
+                None,
+                None,
+                REG_OPTION_VOLATILE,
+                KEY_SET_VALUE | KEY_QUERY_VALUE,
+                None,
+                &mut key,
+                None,
+            )
+            .ok()
+            .unwrap();
+            let _cleanup = TestKey(key, name);
+            let sibling = w!("Unrelated");
+            RegSetValueExW(key, sibling, None, REG_SZ, Some(&[b'x', 0, 0, 0]))
+                .ok()
+                .unwrap();
+            set_value(key, Some(&cmd)).unwrap();
+            let mut output = [0u16; 260];
+            let mut bytes = (output.len() * 2) as u32;
+            let value = w!("TriDragForIwmei");
+            RegGetValueW(
+                key,
+                None,
+                value,
+                RRF_RT_REG_SZ,
+                None,
+                Some(output.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            )
+            .ok()
+            .unwrap();
+            assert_eq!(&output[..bytes as usize / 2], cmd);
+            set_value(key, None).unwrap();
+            set_value(key, None).unwrap();
+            assert_eq!(
+                RegGetValueW(
+                    key,
+                    None,
+                    value,
+                    RRF_RT_REG_SZ,
+                    None,
+                    None,
+                    Some(&mut bytes)
+                ),
+                ERROR_FILE_NOT_FOUND
+            );
+            RegGetValueW(
+                key,
+                None,
+                sibling,
+                RRF_RT_REG_SZ,
+                None,
+                None,
+                Some(&mut bytes),
+            )
+            .ok()
+            .unwrap();
+        }
     }
-    std::fs::write(path, bytes)
-}
-
-// 转义 XML 元字符
-fn xmlescp(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
 }
