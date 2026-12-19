@@ -11,7 +11,6 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2B-blue.svg?style=flat-square)](https://www.microsoft.com/windows)
 [![Language](https://img.shields.io/badge/Language-Rust%202021-orange.svg?style=flat-square)](src/)
 [![Memory](https://img.shields.io/badge/Memory-about%202%20MB-green.svg?style=flat-square)](src/)
-[![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 
 </div>
 
@@ -23,14 +22,11 @@ TriDragforiwmei brings the macOS three-finger drag gesture to Windows Precision 
 
 ## Quick Start
 
-If you are using an AI coding assistant with terminal execution capabilities, simply prompt your agent:
+Send the following prompt to your AI Agent:
 
 ```text
 Help me install this repository: check the Rust toolchain, build TriDragforiwmei, and place the resulting exe in a convenient directory.
 ```
-
-> [!TIP]
-> The AI agent will automatically verify the toolchain and produce a release build without manual step-by-step terminal input.
 
 ---
 
@@ -194,4 +190,4 @@ Get-PnpDevice -Class HIDClass | Where-Object { $_.FriendlyName -match 'Touch' }
 
 ## Acknowledgements
 
-The gesture algorithm takes its inspiration from [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows), implemented independently in Rust for this project.
+The gesture algorithm takes its inspiration from [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows).

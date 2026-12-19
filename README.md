@@ -11,7 +11,6 @@
 [![平台](https://img.shields.io/badge/平台-Windows%2010%2B-blue.svg?style=flat-square)](https://www.microsoft.com/windows)
 [![语言](https://img.shields.io/badge/语言-Rust%202021-orange.svg?style=flat-square)](src/)
 [![内存](https://img.shields.io/badge/内存-约%202%20MB-green.svg?style=flat-square)](src/)
-[![许可证](https://img.shields.io/badge/许可证-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 
 </div>
 
@@ -23,14 +22,11 @@ TriDragforiwmei 把 macOS 的三指拖拽手感带到 Windows 精密触摸板。
 
 ## 快速开始
 
-如果正在使用具备终端执行能力的智能编程助手，可以直接向其发送以下指令：
+可以直接向 AI Agent 发送以下指令：
 
 ```text
 帮我安装这个仓库：检查 Rust 工具链，编译 TriDragforiwmei，并把生成的 exe 放到常用目录。
 ```
-
-> [!TIP]
-> 智能代理将自动完成工具链检查与 Release 编译，免去手动输入命令。
 
 ---
 
@@ -194,4 +190,4 @@ Get-PnpDevice -Class HIDClass | Where-Object { $_.FriendlyName -match 'Touch' }
 
 ## 致谢
 
-手势算法思路参考自 [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows)，本项目以 Rust 独立实现。
+手势算法思路参考自 [ThreeFingerDragOnWindows](https://github.com/ClementGre/ThreeFingerDragOnWindows)。

@@ -20,7 +20,89 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
+
+      - name: Stamp Windows executable resources
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ctypes as c
+          from ctypes import wintypes as w
+          from pathlib import Path
+          from struct import pack, unpack_from
+
+          # Update only the released executable; Cargo builds still use the in-code tray icon.
+          exe = Path("target/release/tridragforiwmei.exe").resolve()
+          ico = Path("assets/icon.ico").read_bytes()
+          reserved, kind, count = unpack_from("<HHH", ico)
+          if (reserved, kind) != (0, 1) or not count or len(ico) < 6 + count * 16:
+              raise ValueError("invalid application ICO")
+
+          k = c.WinDLL("kernel32", use_last_error=True)
+          k.BeginUpdateResourceW.argtypes = (w.LPCWSTR, w.BOOL)
+          k.BeginUpdateResourceW.restype = w.HANDLE
+          k.UpdateResourceW.argtypes = (w.HANDLE, c.c_void_p, c.c_void_p, w.WORD, c.c_void_p, w.DWORD)
+          k.UpdateResourceW.restype = w.BOOL
+          k.EndUpdateResourceW.argtypes = (w.HANDLE, w.BOOL)
+          k.EndUpdateResourceW.restype = w.BOOL
+
+          # Rust/MSVC supplies no application-specific resources; replace the resource table
+          # with the complete icon group and the application's compatibility manifest.
+          handle = k.BeginUpdateResourceW(str(exe), True)
+          if not handle:
+              raise c.WinError(c.get_last_error())
+          def put(kind, name, data):
+              buf = c.create_string_buffer(data)
+              if not k.UpdateResourceW(handle, kind, name, 0x0409, buf, len(data)):
+                  raise c.WinError(c.get_last_error())
+
+          try:
+              group = bytearray(ico[:6])
+              for number in range(1, count + 1):
+                  start = 6 + (number - 1) * 16
+                  length, offset = unpack_from("<II", ico, start + 8)
+                  if not length or offset < 6 + count * 16 or offset + length > len(ico):
+                      raise ValueError("invalid ICO image data")
+                  put(3, number, ico[offset:offset+length])
+                  group.extend(ico[start:start+12] + pack("<H", number))
+              put(14, 1, bytes(group))
+              put(24, 1, b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <assemblyIdentity
+              version="0.1.0.0"
+              processorArchitecture="*"
+              name="TriDragForIwmei"
+              type="win32"
+            />
+            <description>Minimal three-finger drag utility for Windows Precision Touchpads.</description>
+            <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+              <application>
+                <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+              </application>
+            </compatibility>
+            <!-- Per-monitor DPI awareness so the tray context menu renders crisply and
+                 scales with the monitor it is opened on. -->
+            <application xmlns="urn:schemas-microsoft-com:asm.v3">
+              <windowsSettings>
+                <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+                <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+              </windowsSettings>
+            </application>
+            <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+              <security>
+                <requestedPrivileges>
+                  <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+                </requestedPrivileges>
+              </security>
+            </trustInfo>
+          </assembly>
+          ''')
+          except BaseException:
+              k.EndUpdateResourceW(handle, True)
+              raise
+          if not k.EndUpdateResourceW(handle, False):
+              raise c.WinError(c.get_last_error())
+          PY
 
       - name: Upload binary to release
         uses: softprops/action-gh-release@v2

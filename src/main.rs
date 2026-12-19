@@ -32,6 +32,16 @@ const WM_APP_TRAY: u32 = WM_APP + 1;
 fn main() -> Result<()> {
     // 日志最先初始化，后续任一步骤失败才有据可查
     utils::initlog()?;
+    // Published builds already declare this in their PE manifest.
+    if let Err(error) = unsafe {
+        windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+            windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        )
+    } {
+        if error.code() != windows::Win32::Foundation::E_ACCESSDENIED {
+            log::warn!("Failed to enable per-monitor DPI awareness: {error}");
+        }
+    }
 
     let result = if let Some(mode) = hlprmode() {
         runhlpr(mode)

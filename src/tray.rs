@@ -5,7 +5,6 @@ use anyhow::{Context, Result};
 use log::{error, info};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -14,10 +13,11 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, GetCursorPos, InsertMenuW, LoadImageW, PostQuitMessage,
-    SetForegroundWindow, TrackPopupMenu, HICON, HMENU, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED,
-    MF_BYPOSITION, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_LEFTALIGN,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_LBUTTONUP, WM_RBUTTONUP,
+    CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
+    GetSystemMetrics, InsertMenuW, PostQuitMessage, SetForegroundWindow, TrackPopupMenu, HICON,
+    HMENU, LR_DEFAULTCOLOR, MF_BYPOSITION, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, SM_CXSMICON, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    WM_LBUTTONUP, WM_RBUTTONUP,
 };
 
 use crate::config::Config;
@@ -28,6 +28,7 @@ use crate::utils;
 // 持有通知区图标及其右键菜单
 pub struct Tray {
     hwnd: HWND,
+    icon: HICON,
 }
 
 // 右键菜单返回的命令标识
@@ -55,9 +56,12 @@ impl Tray {
         cpytip(&mut nid.szTip, lang.txt(TxtKey::Tooltip));
 
         unsafe {
-            Shell_NotifyIconW(NIM_ADD, &nid).ok()?;
+            if let Err(error) = Shell_NotifyIconW(NIM_ADD, &nid).ok() {
+                let _ = DestroyIcon(icon);
+                return Err(error.into());
+            }
         }
-        Ok(Self { hwnd })
+        Ok(Self { hwnd, icon })
     }
 
     // 收到图标抬起消息时弹出右键菜单
@@ -225,31 +229,41 @@ impl Tray {
 }
 
 impl Drop for Tray {
-    // 从任务栏移除通知图标，图标句柄为系统共享资源
-
+    // 从任务栏移除通知图标，然后释放程序拥有的图标句柄。
     fn drop(&mut self) {
         unsafe {
             rmicon(self.hwnd);
+            let _ = DestroyIcon(self.icon);
         }
     }
 }
 
-// 加载以资源号 1 嵌入的程序图标，该图标为共享资源
-
+// 从程序内嵌的 ICO 选择最接近系统托盘尺寸的一帧。
 fn ldpicon() -> Result<HICON> {
-    unsafe {
-        let module = GetModuleHandleW(None).context("GetModuleHandleW")?;
-        let icon = LoadImageW(
-            Some(module.into()),
-            windows::core::PCWSTR(1 as _),
-            IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE | LR_SHARED,
-        )
-        .context("LoadImageW(icon)")?;
-        Ok(HICON(icon.0))
-    }
+    let ico = include_bytes!("../assets/icon.ico");
+    let count = u16::from_le_bytes(ico[4..6].try_into()?) as usize;
+    let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
+    let width = |entry: &[u8]| {
+        if entry[0] == 0 {
+            256
+        } else {
+            i32::from(entry[0])
+        }
+    };
+    let entries = ico
+        .get(6..6 + 16 * count)
+        .context("Invalid ICO directory")?;
+    let entry = (0..count)
+        .map(|i| &entries[16 * i..16 * (i + 1)])
+        .min_by_key(|entry| ((width(entry) - size).abs(), std::cmp::Reverse(width(entry))))
+        .context("ICO has no images")?;
+    let length = u32::from_le_bytes(entry[8..12].try_into()?) as usize;
+    let offset = u32::from_le_bytes(entry[12..16].try_into()?) as usize;
+    let image = ico
+        .get(offset..offset.saturating_add(length))
+        .context("Invalid ICO image")?;
+    unsafe { CreateIconFromResourceEx(image, true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) }
+        .context("CreateIconFromResourceEx")
 }
 
 // 在指定位置插入带勾选状态的菜单项
